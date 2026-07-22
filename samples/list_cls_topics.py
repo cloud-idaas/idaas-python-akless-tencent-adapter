@@ -1,0 +1,31 @@
+from cloud_idaas.core import IDaaSCredentialProviderFactory
+from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
+
+from tencentcloud.cls.v20201016 import cls_client, models
+
+
+def main():
+    # 1.Initialize IDaaS Core SDK
+    IDaaSCredentialProviderFactory.init()
+
+    # 2. Create TencentCloud credential via factory
+    #    roleArn: the Cloud Account Role external identifier configured in IDaaS
+    provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
+        role_arn="your-role-arn"
+    )
+    credential = provider.get_credentials()
+
+    # 3. Use TencentCloud credential to create TencentCloud client
+    region = "ap-guangzhou"
+    client = cls_client.ClsClient(credential, region)
+
+    # 4. Use TencentCloud client to call TencentCloud API
+    #    DescribeTopics: list CLS topics
+    request = models.DescribeTopicsRequest()
+    response = client.DescribeTopics(request)
+    for topic in response.Topics:
+        print(f"TopicId: {topic.TopicId} | TopicName: {topic.TopicName} | LogsetId: {topic.LogsetId}")
+
+
+if __name__ == "__main__":
+    main()
