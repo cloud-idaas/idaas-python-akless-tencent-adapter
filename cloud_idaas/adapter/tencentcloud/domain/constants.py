@@ -30,3 +30,6 @@ OBTAIN_ACCESS_CREDENTIAL_PATH = "/v2/%s/cloudAccountRoles/_/actions/obtainAccess
 
 CLOUD_ACCOUNT_ROLE_EXTERNAL_ID = "cloudAccountRoleExternalId"
 """Query-parameter name that identifies which cloud-account role to assume."""
+
+CLOUD_ACCOUNT_ROLE_DURATION_SECONDS = "durationSeconds"
+"""Optional query parameter for the requested STS duration in seconds."""

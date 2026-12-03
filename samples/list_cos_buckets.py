@@ -10,7 +10,10 @@ def main():
     # 2. Create TencentCloud COS credential provider via factory
     #    roleArn: the Cloud Account Role external identifier configured in IDaaS
     cos_provider = IDaaSPamAklessCredentialFactory.get_cos_credential_provider(
-        role_arn="your-role-arn"
+        role_arn="your-role-arn",
+        # Optional: request 1800 seconds (allowed range: 900–43200).
+        # Without this option, PAM uses the default duration.
+        duration_seconds=1800,
     )
 
     # 3. Create TencentCloud COS client via credential provider

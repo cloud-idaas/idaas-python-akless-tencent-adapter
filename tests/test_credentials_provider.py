@@ -1,6 +1,8 @@
 """Tests for IDaaSPamTencentCloudCredentialsProvider."""
 
 import json
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 import os
 from unittest.mock import MagicMock, patch
 
@@ -32,6 +34,7 @@ def _build_provider(
     role_arn="test-role-arn",
     connect_timeout=None,
     read_timeout=None,
+    duration_seconds=None,
 ):
     """Create a provider with sensible defaults for testing."""
     if oidc_token_provider is None:
@@ -44,12 +47,56 @@ def _build_provider(
         oidc_token_provider=oidc_token_provider,
         connect_timeout=connect_timeout,
         read_timeout=read_timeout,
+        duration_seconds=duration_seconds,
     )
 
 
 # ===========================================================================
 # __init__ parameter validation tests
 # ===========================================================================
+
+
+@pytest.mark.parametrize("duration", [None, 900, 3600, 43200])
+def test_duration_query(duration, sample_sts_response):
+    provider = _build_provider(duration_seconds=duration)
+    assert provider.is_async_credential_update_enabled()
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    provider._get_new_session_credentials(client)
+    query = parse_qs(urlsplit(client.send.call_args.args[0].url).query)
+    assert query["cloudAccountRoleExternalId"] == [provider.role_arn]
+    assert query.get("durationSeconds") == (None if duration is None else [str(duration)])
+
+
+@pytest.mark.parametrize("duration", [899, 43201, True, 900.5, "900"])
+def test_invalid_duration(duration):
+    with pytest.raises(ValueError, match="Session duration"):
+        _build_provider(duration_seconds=duration)
+
+
+def test_already_expired_pam_response_is_rejected(sample_sts_response):
+    provider = _build_provider()
+    sample_sts_response["cloudAccountRoleAccessCredential"]["tencentCloudStsToken"]["expiration"] = "2000-01-01T00:00:00Z"
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    with pytest.raises(ValueError, match="expired"):
+        provider._get_new_session_credentials(client)
+    assert provider.expiration is None
+
+
+def test_envelope_expiry_drives_all_refresh_points(sample_sts_response):
+    provider = _build_provider()
+    now = datetime.now(timezone.utc)
+    earlier = int((now + timedelta(minutes=15)).timestamp())
+    sample_sts_response["cloudAccountRoleAccessCredential"]["accessCredentialExpiresAt"] = earlier
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    result = provider._get_new_session_credentials(client)
+    expected = datetime.fromtimestamp(earlier, timezone.utc)
+    assert result.expires_at == provider.expiration == expected
+    # Both points derive from the envelope even though the vendor timestamp is years away.
+    assert abs(result.prefetch_time - (expected - (expected - now) / 3)) < timedelta(seconds=1)
+    assert abs(result.stale_time - (expected - (expected - now) / 5)) < timedelta(seconds=1)
 
 
 class TestCredentialsProviderInit:

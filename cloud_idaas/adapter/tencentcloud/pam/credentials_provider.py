@@ -7,6 +7,7 @@ caches them with automatic refresh before expiration.
 import json
 import os
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -28,6 +29,7 @@ from cloud_idaas.core.provider.oidc_token_provider import OidcTokenProvider
 
 from cloud_idaas.adapter.tencentcloud.domain.constants import (
     CLOUD_ACCOUNT_ROLE_ACCESS_CREDENTIAL,
+    CLOUD_ACCOUNT_ROLE_DURATION_SECONDS,
     CLOUD_ACCOUNT_ROLE_EXTERNAL_ID,
     OBTAIN_ACCESS_CREDENTIAL_PATH,
     TENCENT_CLOUD_EXPIRATION,
@@ -43,6 +45,14 @@ _ENVIRONMENT_OIDC_TOKEN_FILE_KEY = "TENCENT_CLOUD_OIDC_TOKEN_FILE"
 PROVIDER_NAME = "oidc_role_arn"
 
 
+class _PamCredential(Credential):
+    """A Tencent SDK credential with its matching PAM hard deadline."""
+
+    def __init__(self, secret_id: str, secret_key: str, token: str, expires_at: datetime):
+        super().__init__(secret_id, secret_key, token)
+        self.pam_expires_at = expires_at
+
+
 class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvider[Credential]):
     """IDaaS PAM Tencent Cloud credentials provider.
 
@@ -56,8 +66,10 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             ``TENCENT_CLOUD_ROLE_ARN`` environment variable when not provided.
         oidc_token_provider: OIDC Token provider. Falls back to
             ``FileOidcTokenProvider`` when not provided.
+        duration_seconds: Optional requested STS lifetime (900 to 43200 seconds).
         connect_timeout: Connection timeout in milliseconds. Defaults to 5000.
         read_timeout: Read timeout in milliseconds. Defaults to 10000.
+        async_credential_update_enabled: Run prefetch in the background (defaults to True).
 
     Attributes:
         role_arn: ARN of the role to assume.
@@ -81,12 +93,22 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         oidc_token_provider: Optional[OidcTokenProvider] = None,
         connect_timeout: Optional[int] = None,
         read_timeout: Optional[int] = None,
+        duration_seconds: Optional[int] = None,
+        async_credential_update_enabled: bool = True,
     ) -> None:
-        super().__init__()
+        super().__init__(async_credential_update_enabled=async_credential_update_enabled)
+
+        if duration_seconds is not None and (
+            not isinstance(duration_seconds, int) or not 900 <= duration_seconds <= 43200
+        ):
+            raise ValueError("Session duration must be an integer between 900 and 43200 seconds.")
+        self._duration_seconds = duration_seconds
+        if not developer_api_endpoint:
+            raise ValueError("developer_api_endpoint cannot be empty.")
 
         self.role_arn: str = (role_arn if role_arn else os.environ.get(_ENVIRONMENT_ROLE_ARN_KEY, ""))
         if not self.role_arn:
-            raise ValueError("RoleArn or environment variable TENCENT_CLOUD_ROLE_ARN cannot be empty.")
+            raise ValueError("role_arn or environment variable TENCENT_CLOUD_ROLE_ARN cannot be empty.")
 
         if oidc_token_provider is not None:
             self._oidc_token_provider = oidc_token_provider
@@ -101,7 +123,7 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         self.read_timeout: int = read_timeout if read_timeout is not None else 10000
 
         if not idaas_instance_id:
-            raise ValueError("idaas Instance Id cannot be empty.")
+            raise ValueError("idaas_instance_id cannot be empty.")
         self.idaas_instance_id: str = idaas_instance_id
 
         self.developer_api_endpoint: str = developer_api_endpoint
@@ -143,6 +165,8 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         self._oidc_token = token
 
         queries = {CLOUD_ACCOUNT_ROLE_EXTERNAL_ID: self.role_arn}
+        if self._duration_seconds is not None:
+            queries[CLOUD_ACCOUNT_ROLE_DURATION_SECONDS] = str(self._duration_seconds)
 
         parsed = urlparse(self.developer_api_endpoint)
         protocol = parsed.scheme or "https"
@@ -166,7 +190,8 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         response_body = http_response.body
 
         try:
-            data = json.loads(response_body)
+            # Preserve fractional timestamps so the Core parser can reject them without rounding.
+            data = json.loads(response_body, parse_float=Decimal)
         except (json.JSONDecodeError, TypeError) as e:
             raise CredentialException(
                 error_message=f"Error parsing PAM response: {response_body}."
@@ -194,24 +219,18 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
                 error_message=f"Error retrieving credentials from PAM result: {response_body}."
             )
 
-        expiration_dt = RequestUtil.get_utc_date(sts_result[TENCENT_CLOUD_EXPIRATION])
-        self._expiration = expiration_dt
-        expiration_secs = int(expiration_dt.timestamp())
-        now_secs = int(datetime.now(timezone.utc).timestamp())
-        expires_in = expiration_secs - now_secs
+        vendor_expiration = sts_result.get(TENCENT_CLOUD_EXPIRATION)
+        if not isinstance(vendor_expiration, str) or not vendor_expiration:
+            raise CredentialException(error_message="Missing or invalid Tencent Cloud STS expiration")
+        expiration_dt = RequestUtil.get_pam_sts_expiration(vendor_expiration, result)
 
-        credential = Credential(
+        credential = _PamCredential(
             sts_result[TENCENT_CLOUD_SECRET_ID],
             sts_result[TENCENT_CLOUD_SECRET_KEY],
             sts_result[TENCENT_CLOUD_TOKEN],
+            expiration_dt,
         )
 
-        stale_time = datetime.fromtimestamp(expiration_secs - expires_in // 5, tz=timezone.utc)
-        prefetch_time = datetime.fromtimestamp(expiration_secs - expires_in // 3, tz=timezone.utc)
-
-        return (
-            RefreshResult.builder(credential)
-            .stale_time(stale_time)
-            .prefetch_time(prefetch_time)
-            .build()
-        )
+        refresh_result = RefreshResult.from_expiration(credential, datetime.now(timezone.utc), expiration_dt)
+        self._expiration = expiration_dt
+        return refresh_result

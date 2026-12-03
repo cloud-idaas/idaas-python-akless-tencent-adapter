@@ -4,20 +4,27 @@ Wraps :class:`IDaaSPamTencentCloudCredentialsProvider` to supply credentials
 compatible with the ``cos-python-sdk-v5`` COS SDK, with automatic refresh.
 """
 
-from qcloud_cos import CosConfig
+from datetime import datetime, timezone
+from sys import _getframe
+from typing import Optional
+
+from qcloud_cos import CosConfig, CosS3Client
+from qcloud_cos.cos_auth import CosS3Auth
+
+from cloud_idaas.core.exceptions import CredentialException
 
 from cloud_idaas.adapter.tencentcloud.pam.credentials_provider import (
     IDaaSPamTencentCloudCredentialsProvider,
+    _PamCredential,
 )
+
 
 class _CosCredentialInstanceAdapter:
     """Adapt :class:`IDaaSPamTencentCloudCredentialsProvider` to the
     ``CredentialInstance`` interface expected by ``CosConfig``.
 
-    ``CosConfig`` checks ``hasattr(inst, "secret_id")`` etc., and
-    ``CosS3Auth`` reads the attributes **per-request**, so exposing them
-    as properties that call ``get_credentials()`` gives us automatic
-    credential refresh for free (the underlying provider caches & refreshes).
+    CosS3Auth reads the ID and key separately. Bind the chosen credential to
+    that signer so the same snapshot can also supply the request token.
     """
 
     def __init__(self, credentials_provider: IDaaSPamTencentCloudCredentialsProvider) -> None:
@@ -25,34 +32,57 @@ class _CosCredentialInstanceAdapter:
 
     @property
     def secret_id(self) -> str:
-        return self._credentials_provider.get_credentials().secretId
+        snapshot = self._credentials_provider.get_credentials()
+        signer = _getframe(1).f_locals.get("self")
+        if isinstance(signer, CosS3Auth):
+            signer._idaas_credential_snapshot = snapshot
+        return snapshot.secretId
 
     @property
     def secret_key(self) -> str:
-        return self._credentials_provider.get_credentials().secretKey
+        signer = _getframe(1).f_locals.get("self")
+        snapshot = getattr(signer, "_idaas_credential_snapshot", None)
+        if snapshot is None:
+            snapshot = self._credentials_provider.get_credentials()
+        return snapshot.secretKey
 
     @property
-    def token(self) -> str:
-        return self._credentials_provider.get_credentials().token
+    def token(self) -> Optional[str]:
+        return self.get_token()
+
+    def get_token(self, signer=None) -> Optional[str]:
+        snapshot = getattr(signer, "_idaas_credential_snapshot", None)
+        if snapshot is None:
+            snapshot = self._credentials_provider.get_credentials()
+        if isinstance(snapshot, _PamCredential) and datetime.now(timezone.utc) >= snapshot.pam_expires_at:
+            raise CredentialException(error_message="COS signing credential has expired")
+        return snapshot.token
 
 
 class _RefreshableCosConfig(CosConfig):
-    """``CosConfig`` subclass that makes ``_token`` a data-descriptor.
+    """Supply the token corresponding to the signer used by the COS request.
 
-    ``CosS3Client.send_request`` reads ``self._conf._token`` to set the
-    ``x-cos-security-token`` header.  In the base class this is a plain
-    instance attribute set once to ``None`` when a ``CredentialInstance``
-    is used, so the token header is never sent.
-
-    By turning ``_token`` into a property we intercept every read and
-    delegate to ``_credential_inst.token``, ensuring the latest
-    (auto-refreshed) token is always used.
+    CosConfig has no request hook carrying the signer. Read the signer from
+    the SDK's send_request frame to support existing CosS3Client(config)
+    callers. A read outside send_request, such as the CreateSession preflight,
+    uses the current provider credential.
     """
 
     @property  # type: ignore[override]
     def _token(self):
         inst = getattr(self, "_credential_inst", None)
         if inst is not None:
+            caller = _getframe(1)
+            # Match the running SDK method even when instrumentation wraps it
+            # before this adapter is imported.
+            if caller.f_code.co_name == "send_request":
+                arguments = caller.f_locals
+                client = arguments.get("self")
+                request_options = arguments.get("kwargs")
+                if isinstance(client, CosS3Client) and client._conf is self and isinstance(request_options, dict):
+                    signer = request_options.get("auth")
+                    if isinstance(signer, CosS3Auth):
+                        return inst.get_token(signer)
             return inst.token
         # Fall back to the value stored by the parent __init__
         return self.__dict__.get("_token_value")
@@ -62,6 +92,7 @@ class _RefreshableCosConfig(CosConfig):
         # Parent __init__ assigns ``self._token = to_unicode(Token)``;
         # stash it so we can fall back when no CredentialInstance is set.
         self.__dict__["_token_value"] = value
+
 
 class IDaaSPamTencentCloudCOSCredentialsProvider:
     """Credentials provider adapter for the Tencent Cloud COS Python SDK.
@@ -88,10 +119,9 @@ class IDaaSPamTencentCloudCOSCredentialsProvider:
             region: Tencent Cloud region, e.g. ``"ap-guangzhou"``.
             **kwargs: Extra keyword arguments forwarded to ``CosConfig``.
         """
-        credential_instance = _CosCredentialInstanceAdapter(self._credentials_provider)
         return _RefreshableCosConfig(
             Region=region,
-            CredentialInstance=credential_instance,
+            CredentialInstance=_CosCredentialInstanceAdapter(self._credentials_provider),
             **kwargs,
         )
 

@@ -11,7 +11,10 @@ def main():
     # 2. Create TencentCloud credential via factory
     #    roleArn: the Cloud Account Role external identifier configured in IDaaS
     provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
-        role_arn="your-role-arn"
+        role_arn="your-role-arn",
+        # Optional: request 1800 seconds (allowed range: 900–43200).
+        # Without this option, PAM uses the default duration.
+        duration_seconds=1800,
     )
     credential = provider.get_credentials()
 

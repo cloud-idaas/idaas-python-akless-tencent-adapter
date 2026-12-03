@@ -3,11 +3,17 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.1--beta-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.2--beta-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
 
 简体中文 | [English](README.md)
 
 IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM（特权访问管理）获取 STS 临时凭证，实现无 SecretKey 访问腾讯云服务。
+
+## STS 有效期
+
+请先发布 `cloud-idaas-core 0.0.6b0`，再发布此 adapter。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
+
+Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_seconds`，范围为 900 到 43200 秒。省略该参数时，请求沿用 PAM 的默认有效期。SDK 按响应中的实际剩余寿命计算刷新点，达到 2/3 后取凭证触发后台预取，达到 4/5 后取凭证同步刷新。
 
 ## 功能特性
 
@@ -20,7 +26,7 @@ IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM
 
 - Python >= 3.9
 - 依赖：
-  - cloud-idaas-core >= 0.0.5-beta
+  - cloud-idaas-core >= 0.0.6b0
 
 ## 安装
 
@@ -65,7 +71,8 @@ IDaaSCredentialProviderFactory.init()
 
 # 2. 创建腾讯云凭证提供器
 credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
-    role_arn="your-role-arn"
+    role_arn="your-role-arn",
+    duration_seconds=1800,
 )
 
 # 3. 获取凭证
@@ -89,7 +96,8 @@ IDaaSCredentialProviderFactory.init()
 
 # 创建腾讯云凭证提供器
 credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
-    role_arn="your-role-arn"
+    role_arn="your-role-arn",
+    duration_seconds=1800,
 )
 
 # 获取凭证并配合腾讯云 SDK 使用
@@ -98,6 +106,8 @@ client = cvm_client.CvmClient(credential, "ap-guangzhou")
 ```
 
 ### COS (cos-python-sdk-v5)
+
+COS 凭证轮转依赖 SDK 的 `CredentialInstance` 接口，支持 1.9.21 起的 1.9 系列，已在 1.9.21 和 1.9.46 上执行回归测试。
 
 ```python
 from qcloud_cos import CosS3Client
@@ -109,7 +119,8 @@ IDaaSCredentialProviderFactory.init()
 
 # 创建 COS 凭证提供器
 cos_provider = IDaaSPamAklessCredentialFactory.get_cos_credential_provider(
-    role_arn="your-role-arn"
+    role_arn="your-role-arn",
+    duration_seconds=1800,
 )
 
 # 配合 COS SDK 使用
