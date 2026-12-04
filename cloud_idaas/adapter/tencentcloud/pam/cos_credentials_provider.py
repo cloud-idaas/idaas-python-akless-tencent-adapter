@@ -4,6 +4,7 @@ Wraps :class:`IDaaSPamTencentCloudCredentialsProvider` to supply credentials
 compatible with the ``cos-python-sdk-v5`` COS SDK, with automatic refresh.
 """
 
+import logging
 from datetime import datetime, timezone
 from sys import _getframe
 from typing import Optional
@@ -11,12 +12,15 @@ from typing import Optional
 from qcloud_cos import CosConfig, CosS3Client
 from qcloud_cos.cos_auth import CosS3Auth
 
-from cloud_idaas.core.exceptions import CredentialException
-
 from cloud_idaas.adapter.tencentcloud.pam.credentials_provider import (
     IDaaSPamTencentCloudCredentialsProvider,
     _PamCredential,
 )
+from cloud_idaas.core.exceptions import CredentialException
+
+
+def _keep_signer_log(record: logging.LogRecord) -> bool:
+    return record.levelno > logging.DEBUG
 
 
 class _CosCredentialInstanceAdapter:
@@ -111,19 +115,22 @@ class IDaaSPamTencentCloudCOSCredentialsProvider:
     def get_cos_config(self, region: str, **kwargs) -> CosConfig:
         """Build a ``CosConfig`` for constructing a ``CosS3Client``.
 
-        The returned config uses ``CredentialInstance`` internally so that
-        ``secret_id``, ``secret_key`` and ``token`` are all refreshed
-        automatically on every COS request.
+        The COS client reads the current credentials for request signing.
+        Building this config filters DEBUG records from the COS signer logger
+        in this process.
 
         Args:
             region: Tencent Cloud region, e.g. ``"ap-guangzhou"``.
             **kwargs: Extra keyword arguments forwarded to ``CosConfig``.
         """
-        return _RefreshableCosConfig(
+        config = _RefreshableCosConfig(
             Region=region,
             CredentialInstance=_CosCredentialInstanceAdapter(self._credentials_provider),
             **kwargs,
         )
+        # COS logs signing material at DEBUG and offers no per-client log hook.
+        logging.getLogger(CosS3Auth.__module__).addFilter(_keep_signer_log)
+        return config
 
     def close(self) -> None:
         """Close the underlying credentials provider and release resources."""

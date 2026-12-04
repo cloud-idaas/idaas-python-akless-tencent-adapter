@@ -16,14 +16,13 @@ from cloud_idaas.adapter.tencentcloud.domain import (
 )
 from cloud_idaas.adapter.tencentcloud.pam import (
     IDaaSPamAklessCredentialFactory,
-    IDaaSPamTencentCloudCOSCredentialsProvider,
     IDaaSPamTencentCloudCredentialsProvider,
 )
 
 from importlib import metadata  # isort: skip
 
 try:
-    __version__ = metadata.version(__package__)
+    __version__ = metadata.version("cloud-idaas-akless-tencent-adapter")
 except metadata.PackageNotFoundError:
     __version__ = ""
 del metadata
@@ -43,3 +42,11 @@ __all__ = [
     "IDaaSPamTencentCloudCOSCredentialsProvider",
     "IDaaSPamTencentCloudCredentialsProvider",
 ]
+
+
+def __getattr__(name):
+    if name in __all__:
+        from . import pam
+
+        return getattr(pam, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

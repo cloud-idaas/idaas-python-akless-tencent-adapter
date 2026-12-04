@@ -1,17 +1,17 @@
 """Tests for IDaaSPamTencentCloudCredentialsProvider."""
 
 import json
-from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlsplit
 import os
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from cloud_idaas.adapter.tencentcloud.pam.credentials_provider import (
     IDaaSPamTencentCloudCredentialsProvider,
 )
-from cloud_idaas.core import CredentialException
+from cloud_idaas.core import ClientException, CredentialException, ServerException
 from tests.conftest import (
     SAMPLE_EXPIRATION_DATETIME,
     SAMPLE_EXPIRATION_STR,
@@ -76,10 +76,11 @@ def test_invalid_duration(duration):
 
 def test_already_expired_pam_response_is_rejected(sample_sts_response):
     provider = _build_provider()
-    sample_sts_response["cloudAccountRoleAccessCredential"]["tencentCloudStsToken"]["expiration"] = "2000-01-01T00:00:00Z"
+    credential = sample_sts_response["cloudAccountRoleAccessCredential"]
+    credential["tencentCloudStsToken"]["expiration"] = "2000-01-01T00:00:00Z"
     client = MagicMock()
     client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
-    with pytest.raises(ValueError, match="expired"):
+    with pytest.raises(CredentialException, match="expired"):
         provider._get_new_session_credentials(client)
     assert provider.expiration is None
 
@@ -188,7 +189,7 @@ class TestCredentialsProviderSuccessPath:
     def test_successful_credential_retrieval(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         result = provider._get_new_session_credentials(mock_client)
 
@@ -199,7 +200,7 @@ class TestCredentialsProviderSuccessPath:
     def test_stale_and_prefetch_time(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         result = provider._get_new_session_credentials(mock_client)
 
@@ -211,7 +212,7 @@ class TestCredentialsProviderSuccessPath:
     def test_oidc_token_is_sent_in_authorization_header(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         provider._get_new_session_credentials(mock_client)
 
@@ -227,7 +228,7 @@ class TestCredentialsProviderSuccessPath:
             role_arn="role-456",
         )
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         provider._get_new_session_credentials(mock_client)
 
@@ -242,7 +243,7 @@ class TestCredentialsProviderSuccessPath:
             developer_api_endpoint="https://api.example.com",
         )
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         provider._get_new_session_credentials(mock_client)
 
@@ -256,7 +257,7 @@ class TestCredentialsProviderSuccessPath:
             developer_api_endpoint="api.example.com",
         )
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         provider._get_new_session_credentials(mock_client)
 
@@ -381,7 +382,7 @@ class TestCredentialsProviderProperties:
     def test_oidc_token_updated_after_retrieval(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         assert provider.oidc_token is None
         provider._get_new_session_credentials(mock_client)
@@ -390,8 +391,136 @@ class TestCredentialsProviderProperties:
     def test_expiration_updated_after_retrieval(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)
         mock_client = MagicMock()
-        mock_client.send.return_value = MagicMock(body=json.dumps(sample_sts_response))
+        mock_client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
 
         assert provider.expiration is None
         provider._get_new_session_credentials(mock_client)
         assert provider.expiration == SAMPLE_EXPIRATION_DATETIME
+
+
+def test_existing_tencent_cloud_client_signs_each_request_with_one_credential_generation():
+    from tencentcloud.common.common_client import CommonClient
+    from tencentcloud.common.credential import Credential
+    from tencentcloud.common.http.request import RequestInternal
+
+    def sign(client):
+        request = RequestInternal(method="POST", uri="/")
+        with patch("tencentcloud.common.abstract_client.time.time", return_value=1800000000):
+            client._build_req_inter("DescribeInstances", {}, request)
+        return request.header["Authorization"], request.header["X-TC-Token"]
+
+    provider = _build_provider()
+    first = Credential("first-id", "first-key", "first-token")
+    second = Credential("second-id", "second-key", "second-token")
+    client = CommonClient("cvm", "2017-03-12", provider.get_sdk_credential(), "ap-guangzhou")
+    with patch.object(provider, "get_credentials", side_effect=[first, second, second, second, second]) as get:
+        for generation, snapshot in enumerate((first, second), start=1):
+            expected = CommonClient("cvm", "2017-03-12", snapshot, "ap-guangzhou")
+            assert sign(client) == sign(expected)
+            assert get.call_count == generation
+
+
+def test_nested_tencent_expiration_can_be_the_earliest(sample_sts_response):
+    payload = sample_sts_response["cloudAccountRoleAccessCredential"]
+    payload["accessCredentialExpiresAt"] = int(SAMPLE_EXPIRATION_DATETIME.timestamp()) - 10
+    timestamp = int(SAMPLE_EXPIRATION_DATETIME.timestamp()) - 20
+    payload["tencentCloudStsToken"]["expiredTime"] = timestamp
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    refreshed = _build_provider()._get_new_session_credentials(client)
+    assert refreshed.expires_at == datetime.fromtimestamp(timestamp, timezone.utc)
+
+
+def test_plain_text_gateway_error_preserves_metadata_without_body(monkeypatch):
+    from cloud_idaas.adapter.tencentcloud.pam._pam_response import PamHttpClient
+
+    provider = _build_provider()
+    client = PamHttpClient()
+    raw_response = MagicMock(
+        status=502,
+        headers={"X-Acs-RequestId": "req-text-failure", "Content-Type": "text/plain; charset=utf-8"},
+        data=b"synthetic opaque response",
+    )
+    monkeypatch.setattr(client._http, "request", MagicMock(return_value=raw_response))
+    monkeypatch.setattr("cloud_idaas.adapter.tencentcloud.pam.credentials_provider.PamHttpClient", lambda **_: client)
+
+    with pytest.raises(ServerException) as caught:
+        provider.get_credentials()
+
+    error = caught.value
+    assert (error.status_code, error.error_code, error.request_id) == (
+        502, "HTTP_502", "req-text-failure",
+    )
+    assert "synthetic opaque response" not in str(error)
+    assert error.cause is error.__cause__ is error.__context__ is None
+
+
+@pytest.mark.parametrize("status,exception_type", [(403, ClientException), (503, ServerException)])
+def test_public_error_preserves_service_diagnostics(status, exception_type, monkeypatch):
+    from cloud_idaas.adapter.tencentcloud.pam._pam_response import PamHttpClient
+
+    provider = _build_provider()
+    client = PamHttpClient()
+    raw_response = MagicMock(
+        status=status, headers={"X-Acs-RequestId": "req-role-failure"},
+        data=json.dumps({
+            "errorCode": "RoleUnavailable",
+            "errorDescription": "Cloud role temporarily unavailable, tmpSecretKey=offline-example",
+        }).encode(),
+    )
+    monkeypatch.setattr(client._http, "request", MagicMock(return_value=raw_response))
+    monkeypatch.setattr("cloud_idaas.adapter.tencentcloud.pam.credentials_provider.PamHttpClient", lambda **_: client)
+    with pytest.raises(exception_type) as caught:
+        provider.get_credentials()
+    error = caught.value
+    assert (error.status_code, error.error_code, error.request_id) == (
+        status, "RoleUnavailable", "req-role-failure",
+    )
+    assert "Cloud role temporarily unavailable" in error.error_message
+    assert "offline-example" not in error.error_message
+    assert error.cause is error.__cause__ is error.__context__ is None
+
+
+def test_invalid_credential_keeps_body_request_id_and_omits_response(sample_sts_response):
+    provider = _build_provider()
+    client = MagicMock()
+    sample_sts_response["requestId"] = "req-invalid-credential"
+    credential = sample_sts_response["cloudAccountRoleAccessCredential"]
+    vendor_sts = next(value for value in credential.values() if isinstance(value, dict))
+    vendor_sts["expiration"] = "invalid"
+    vendor_sts["extra"] = "offline-private-response"
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    with pytest.raises(CredentialException) as caught:
+        provider._get_new_session_credentials(client)
+    error = caught.value
+    assert (error.status_code, error.error_code, error.request_id) == (
+        200, "InvalidExpiration", "req-invalid-credential",
+    )
+    assert "offline-private-response" not in str(error)
+
+
+def test_factory_accepts_explicit_config_and_strict_refresh(monkeypatch):
+    from cloud_idaas.adapter.tencentcloud.pam.credential_factory import IDaaSPamAklessCredentialFactory
+    from cloud_idaas.core import IDaaSCredentialProviderFactory
+    from cloud_idaas.core.cache import StaleValueBehavior
+
+    factory_reads = MagicMock(side_effect=AssertionError("unexpected use of global configuration"))
+    for getter in ("get_developer_api_endpoint", "get_idaas_instance_id", "get_idaas_credential_provider"):
+        monkeypatch.setattr(IDaaSCredentialProviderFactory, getter, factory_reads)
+    source = MagicMock()
+    create = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider
+    with pytest.raises(ValueError, match="HTTPS"):
+        create(
+            "role", developer_api_endpoint="http://pam.example.com",
+            idaas_instance_id="test-instance", oidc_token_provider=source,
+        )
+    provider = create(
+        "role", developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance", oidc_token_provider=source,
+        stale_value_behavior=StaleValueBehavior.STRICT,
+    )
+    supplier = provider.get_cached_result_supplier()
+    assert supplier._stale_value_behavior is StaleValueBehavior.STRICT
+    assert supplier._share_refresh
+    factory_reads.assert_not_called()
+    source.get_oidc_token.assert_not_called()

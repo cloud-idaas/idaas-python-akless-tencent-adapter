@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.2--beta-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
 
 English | [简体中文](README_zh.md)
 
@@ -11,7 +11,7 @@ Python SDK for the IDaaS (Identity as a Service) AKless Adapter — obtain STS t
 
 ## STS session duration
 
-Publish `cloud-idaas-core 0.0.6b0` before this adapter. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
+This adapter requires `cloud-idaas-core` 0.0.7b0 or later. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
 
 The provider constructor and credential factory methods accept the optional keyword `duration_seconds` (900 to 43200). Omitting it leaves the requested duration up to PAM. The provider uses the expiration returned by PAM to start background prefetch at two thirds of the remaining lifetime and synchronous refresh at four fifths.
 
@@ -26,13 +26,18 @@ The provider constructor and credential factory methods accept the optional keyw
 
 - Python >= 3.9
 - Dependencies:
-  - cloud-idaas-core >= 0.0.6b0
+  - cloud-idaas-core >= 0.0.7b0
+  - tencentcloud-sdk-python-common >= 3.0.1450
 
 ## Installation
 
 ```bash
 pip install cloud-idaas-akless-tencent-adapter
+# COS
+pip install "cloud-idaas-akless-tencent-adapter[cos]"
 ```
+
+PAM failures expose `error_code`, `request_id` and `status_code` when available. Credential values are redacted from the diagnostic message. Use `stale_value_behavior` to select the refresh policy. `LENIENT` is the default; it can reuse a cached credential only before its expiration.
 
 ## Prerequisites
 
@@ -75,14 +80,17 @@ credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credent
 
 # 3. Get credentials
 credential = credentials_provider.get_credentials()
-print(credential.secretId)
-print(credential.secretKey)
-print(credential.token)
 ```
 
 ## Usage Examples
 
-### Tencent Cloud SDK (tencentcloud-sdk-python)
+### Tencent Cloud CVM
+
+Install the CVM service SDK for this example.
+
+```bash
+pip install "tencentcloud-sdk-python-cvm>=3.0.1450"
+```
 
 ```python
 from tencentcloud.cvm.v20170312 import cvm_client
@@ -99,13 +107,13 @@ credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credent
 )
 
 # Get credentials and use with Tencent Cloud SDK
-credential = credentials_provider.get_credentials()
+credential = credentials_provider.get_sdk_credential()
 client = cvm_client.CvmClient(credential, "ap-guangzhou")
 ```
 
 ### COS (cos-python-sdk-v5)
 
-COS credential rotation uses the SDK's `CredentialInstance` support. Supported versions are 1.9.21 through the 1.9 series, with regression tests on 1.9.21 and 1.9.46.
+COS credential rotation supports `cos-python-sdk-v5>=1.9.21,<1.10`. Calling `get_cos_config()` filters `DEBUG` records from `qcloud_cos.cos_auth` in the current process.
 
 ```python
 from qcloud_cos import CosS3Client
@@ -149,6 +157,10 @@ Factory class providing static methods to create credential providers.
 
 - **Email**: cloudidaas@list.alibaba-inc.com
 - **Issues**: For questions or suggestions, please submit an [Issue](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter/issues)
+
+## Maintainers
+
+See [Releasing](RELEASING.md) for the GitHub and PyPI release steps.
 
 ## License
 

@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.2--beta-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
+[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
 
 简体中文 | [English](README.md)
 
@@ -11,7 +11,7 @@ IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM
 
 ## STS 有效期
 
-请先发布 `cloud-idaas-core 0.0.6b0`，再发布此 adapter。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
+此适配器要求 `cloud-idaas-core` 0.0.7b0 或更新版本。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
 
 Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_seconds`，范围为 900 到 43200 秒。省略该参数时，请求沿用 PAM 的默认有效期。SDK 按响应中的实际剩余寿命计算刷新点，达到 2/3 后取凭证触发后台预取，达到 4/5 后取凭证同步刷新。
 
@@ -26,13 +26,18 @@ Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_
 
 - Python >= 3.9
 - 依赖：
-  - cloud-idaas-core >= 0.0.6b0
+  - cloud-idaas-core >= 0.0.7b0
+  - tencentcloud-sdk-python-common >= 3.0.1450
 
 ## 安装
 
 ```bash
 pip install cloud-idaas-akless-tencent-adapter
+# COS
+pip install "cloud-idaas-akless-tencent-adapter[cos]"
 ```
+
+PAM 异常保留可用的 `error_code`、`request_id` 和 `status_code`，并对消息中的凭据脱敏。可通过 `stale_value_behavior` 设置刷新策略，默认 `LENIENT`，仅在凭据仍有效时允许复用缓存。
 
 ## 前置准备
 
@@ -77,14 +82,17 @@ credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credent
 
 # 3. 获取凭证
 credential = credentials_provider.get_credentials()
-print(credential.secretId)
-print(credential.secretKey)
-print(credential.token)
 ```
 
 ## 使用示例
 
-### 腾讯云 SDK (tencentcloud-sdk-python)
+### 腾讯云 CVM
+
+运行以下示例需要安装 CVM 服务 SDK。
+
+```bash
+pip install "tencentcloud-sdk-python-cvm>=3.0.1450"
+```
 
 ```python
 from tencentcloud.cvm.v20170312 import cvm_client
@@ -101,13 +109,13 @@ credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credent
 )
 
 # 获取凭证并配合腾讯云 SDK 使用
-credential = credentials_provider.get_credentials()
+credential = credentials_provider.get_sdk_credential()
 client = cvm_client.CvmClient(credential, "ap-guangzhou")
 ```
 
 ### COS (cos-python-sdk-v5)
 
-COS 凭证轮转依赖 SDK 的 `CredentialInstance` 接口，支持 1.9.21 起的 1.9 系列，已在 1.9.21 和 1.9.46 上执行回归测试。
+COS 凭证轮转支持 `cos-python-sdk-v5>=1.9.21,<1.10`。调用 `get_cos_config()` 后，当前进程的 `qcloud_cos.cos_auth` 日志记录器会过滤 `DEBUG` 日志。
 
 ```python
 from qcloud_cos import CosS3Client
@@ -151,6 +159,10 @@ cos_client = CosS3Client(cos_config)
 
 - **邮箱**：cloudidaas@list.alibaba-inc.com
 - **问题反馈**：如有问题或建议，请提交 [Issue](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter/issues)
+
+## 维护者
+
+GitHub 和 PyPI 的发布步骤见[发布说明](RELEASING.md)。
 
 ## 许可证
 

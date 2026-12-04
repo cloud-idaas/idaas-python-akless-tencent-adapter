@@ -1,7 +1,8 @@
-from cloud_idaas.core import IDaaSCredentialProviderFactory
-from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
-
 from qcloud_cos import CosS3Client
+
+from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
+from cloud_idaas.core import IDaaSCredentialProviderFactory
+
 
 def main():
     # 1.Initialize IDaaS Core SDK

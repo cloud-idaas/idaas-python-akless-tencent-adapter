@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloud-idaas-akless-tencent-adapter"
-version = "0.0.2b0"
+version = "0.0.3b0"
 description = "Python SDK for IDaaS AKless Adapter — obtain STS temporary credentials through IDaaS PAM to access Tencent Cloud services without SecretKey"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -28,13 +28,14 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "cloud-idaas-core>=0.0.6b0",
-    "tencentcloud-sdk-python-common>=3.0.0",
-    "cos-python-sdk-v5>=1.9.21,<1.10",
+    "cloud-idaas-core>=0.0.7b0",
+    "tencentcloud-sdk-python-common>=3.0.1450",
 ]
 
 [project.optional-dependencies]
+cos = ["cos-python-sdk-v5>=1.9.21,<1.10"]
 dev = [
+    "cos-python-sdk-v5>=1.9.21,<1.10",
     "pytest>=8.0.0",
     "pytest-cov>=6.0.0",
 ]

@@ -2,14 +2,14 @@
 
 from unittest.mock import MagicMock, patch
 
+from cloud_idaas.adapter.tencentcloud.pam.cos_credentials_provider import (
+    IDaaSPamTencentCloudCOSCredentialsProvider,
+)
 from cloud_idaas.adapter.tencentcloud.pam.credential_factory import (
     IDaaSPamAklessCredentialFactory,
 )
 from cloud_idaas.adapter.tencentcloud.pam.credentials_provider import (
     IDaaSPamTencentCloudCredentialsProvider,
-)
-from cloud_idaas.adapter.tencentcloud.pam.cos_credentials_provider import (
-    IDaaSPamTencentCloudCOSCredentialsProvider,
 )
 
 FACTORY_MODULE = "cloud_idaas.adapter.tencentcloud.pam.credential_factory"
@@ -75,3 +75,23 @@ class TestCredentialFactory:
         finally:
             for patcher in patches:
                 patcher.stop()
+
+
+def test_general_adapter_imports_without_optional_service_sdks():
+    import subprocess
+    import sys
+
+    script = """
+from importlib.abc import MetaPathFinder
+import sys
+
+class WithoutServiceSDKs(MetaPathFinder):
+    def find_spec(self, fullname, path, target=None):
+        if fullname.split(".")[0] in {"qcloud_cos"}:
+            raise ModuleNotFoundError(fullname)
+
+sys.meta_path.insert(0, WithoutServiceSDKs())
+from cloud_idaas.adapter.tencentcloud import IDaaSPamTencentCloudCredentialsProvider
+from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=10)

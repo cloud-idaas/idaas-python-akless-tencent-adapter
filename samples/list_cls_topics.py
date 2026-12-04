@@ -1,7 +1,7 @@
-from cloud_idaas.core import IDaaSCredentialProviderFactory
-from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
-
 from tencentcloud.cls.v20201016 import cls_client, models
+
+from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
+from cloud_idaas.core import IDaaSCredentialProviderFactory
 
 
 def main():
@@ -16,7 +16,7 @@ def main():
         # Without this option, PAM uses the default duration.
         duration_seconds=1800,
     )
-    credential = provider.get_credentials()
+    credential = provider.get_sdk_credential()
 
     # 3. Use TencentCloud credential to create TencentCloud client
     region = "ap-guangzhou"

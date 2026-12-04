@@ -3,11 +3,13 @@
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from importlib.util import module_from_spec, spec_from_file_location
+from logging import getLogger
 from unittest.mock import MagicMock, patch
 
 import pytest
 from qcloud_cos import CosS3Client
 from qcloud_cos.cos_auth import CosS3Auth
+from requests import Request
 from tencentcloud.common.credential import Credential
 
 from cloud_idaas.adapter.tencentcloud.pam import cos_credentials_provider
@@ -24,6 +26,7 @@ from tests.conftest import (
     SAMPLE_SECRET_KEY,
     SAMPLE_TOKEN,
 )
+
 
 def pam_credential(secret_id, secret_key, token):
     return _PamCredential(secret_id, secret_key, token, datetime.now(timezone.utc) + timedelta(minutes=5))
@@ -47,6 +50,17 @@ class TestCOSCredentialsProvider:
         assert config._secret_key is None
         # CredentialInstance should be set
         assert config._credential_inst is not None
+
+    def test_cos_signing_does_not_emit_wire_debug(self, caplog):
+        core = MagicMock(spec=IDaaSPamTencentCloudCredentialsProvider)
+        core.get_credentials.return_value = pam_credential("sample-id", "sample-key", "sample-token")
+        config = IDaaSPamTencentCloudCOSCredentialsProvider(core).get_cos_config("ap-guangzhou")
+        with caplog.at_level("DEBUG", logger="qcloud_cos.cos_auth"):
+            request = Request("GET", "https://cos.example/", auth=CosS3Auth(config)).prepare()
+            getLogger("qcloud_cos.cos_auth").info("ordinary signer diagnostic")
+
+        assert "Authorization" in request.headers
+        assert caplog.messages == ["ordinary signer diagnostic"]
 
     def test_cos_config_token_reads_from_credential_instance(self):
         """config._token should dynamically read from CredentialInstance.token."""
@@ -220,7 +234,9 @@ class TestCOSCredentialsProvider:
         core.get_credentials.return_value = first
         config = IDaaSPamTencentCloudCOSCredentialsProvider(core).get_cos_config("ap-guangzhou")
         client = CosS3Client(config)
-        list_response = MagicMock(status_code=200, content=b"<ListAllMyBucketsResult><Buckets/></ListAllMyBucketsResult>")
+        list_response = MagicMock(
+            status_code=200, content=b"<ListAllMyBucketsResult><Buckets/></ListAllMyBucketsResult>",
+        )
         session_response = MagicMock(status_code=200, content=(
             b"<CreateSessionResult><Credentials><AccessKeyId>session-id</AccessKeyId>"
             b"<SecretAccessKey>session-key</SecretAccessKey><SessionToken>session-token</SessionToken>"
