@@ -3,165 +3,279 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
-[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter)
+[![PyPI version](https://img.shields.io/pypi/v/cloud-idaas-akless-tencent-adapter?label=PyPI)](https://pypi.org/project/cloud-idaas-akless-tencent-adapter/)
 
 English | [简体中文](README_zh.md)
 
-Python SDK for the IDaaS (Identity as a Service) AKless Adapter — obtain STS temporary credentials through IDaaS PAM (Privileged Access Management) to access Tencent Cloud services without SecretKey.
+Obtain Tencent Cloud STS credentials through IDaaS PAM and use them with the Tencent Cloud Python SDK or COS SDK, without configuring a long-term Tencent Cloud SecretKey in your application.
 
-## STS session duration
+Credential flow: application identity → Core obtains an IDaaS access token → PAM obtains Tencent Cloud STS credentials → Tencent Cloud SDK calls a service API.
 
-This adapter requires `cloud-idaas-core` 0.0.7b0 or later. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
+[Install](#install) · [Quick start](#quick-start) · [Examples](#examples) · [Advanced configuration and troubleshooting](#advanced-configuration-and-troubleshooting) · [More documentation](#more-documentation)
 
-The provider constructor and credential factory methods accept the optional keyword `duration_seconds` (900 to 43200). Omitting it leaves the requested duration up to PAM. The provider uses the expiration returned by PAM to start background prefetch at two thirds of the remaining lifetime and synchronous refresh at four fifths.
+## Capabilities and use cases
 
-## Features
+### Use cases
 
-- **AK-Free Authentication**: No long-term SecretKey required. Uses OIDC Token to obtain STS temporary credentials via IDaaS PAM, reducing the risk of credential leakage
-- **Multi-SDK Adaptation**: Provides credential provider adapters for multiple Tencent Cloud official SDKs, including Tencent Cloud SDK and COS SDK
-- **Auto Credential Refresh**: Built-in credential caching and expiration-based auto-refresh mechanism to ensure seamless credential rotation
-- **Easy Integration**: Factory class provides one-line credential provider creation, minimizing integration cost
+- **Applications accessing Tencent Cloud resources**: obtain STS credentials for a cloud-account role managed by IDaaS, then use a Tencent Cloud SDK to call authorized service APIs.
+- **Long-running services or jobs**: reuse clients and dynamic credential providers, refreshing credentials on access instead of fixing a single STS snapshot to a client.
+- **Applications with an existing IDaaS token source**: supply a file or custom credential source and exchange its token for Tencent Cloud STS credentials through PAM.
 
-## Requirements
+### Capabilities and scope
 
-- Python >= 3.9
-- Dependencies:
-  - cloud-idaas-core >= 0.0.7b0
-  - tencentcloud-sdk-python-common >= 3.0.1450
+| Capability | Description |
+| --- | --- |
+| General Tencent Cloud SDK integration | Dynamic `Credential` for product clients accepting the common Tencent Cloud credential interface; install service SDKs separately |
+| COS SDK integration | Refreshable credentials through `CosConfig`; requires the `[cos]` extra |
+| Credential caching and refresh | Caches STS credentials and triggers prefetch or synchronous refresh on access; supports requested session duration and refresh failure policies |
+| Credential sources and networking | Uses Core by default or an explicit token source; supports PAM timeouts, proxies and custom HTTP clients |
 
-## Installation
+The adapter connects PAM-issued STS credentials to Tencent Cloud SDKs. Core or a custom source handles identity authentication, IDaaS PAM manages role access grants, and Tencent Cloud SDKs and Tencent Cloud handle service calls and cloud permissions. The STS, CLS and COS examples demonstrate integration patterns rather than limiting the supported service operations.
+
+## Install
+
+Python 3.9 or later is required.
+
+This guide describes the repository source; install from source to use all examples and configuration options shown here. For a PyPI release, consult the documentation for that version.
+
+### Install from source
+
+After obtaining the source, run from the repository root:
+
+```bash
+python -m pip install -e .
+python -m pip install "tencentcloud-sdk-python-sts>=3.0.1450"
+```
+
+For COS, use `python -m pip install -e ".[cos]"` to install the source and COS dependencies.
+
+### Install a release
+
+For the general Tencent Cloud SDK:
 
 ```bash
 pip install cloud-idaas-akless-tencent-adapter
-# COS
+# Install the target service SDK; the first-call example below uses STS
+pip install "tencentcloud-sdk-python-sts>=3.0.1450"
+```
+
+The adapter installs `tencentcloud-sdk-python-common>=3.0.1450` automatically. Install other service SDKs as needed.
+
+For COS, install the extra:
+
+```bash
 pip install "cloud-idaas-akless-tencent-adapter[cos]"
 ```
 
-PAM failures expose `error_code`, `request_id` and `status_code` when available. Credential values are redacted from the diagnostic message. Use `stale_value_behavior` to select the refresh policy. `LENIENT` is the default; it can reuse a cached credential only before its expiration.
+For standard COS buckets, the adapter accepts `cos-python-sdk-v5>=1.9.21,<1.10`. Rapid Bucket object operations require a COS SDK that provides `CosS3Client.create_session()` and meets the [Tencent Cloud Rapid Bucket SDK requirements](https://cloud.tencent.com/document/product/436/139721). The adapter tests standard bucket signing and rotation with `1.9.21` and verifies `CreateSession` signing with a simulated response on `1.9.46`.
 
-## Prerequisites
+## Quick start
 
-This SDK depends on [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/). You need to complete the IDaaS Core SDK initialization before using this adapter.
+For a first integration, use Core to manage the IDaaS identity and follow the configuration and identity query steps below. If you already have an IDaaS access token or custom credential source, use the [independent source configuration](#use-an-existing-token-or-a-custom-credential-source).
 
-1. Install and configure `cloud-idaas-core`. See [cloud-idaas-core README](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for details.
+### Prerequisites
 
-2. In the configuration file, set the `scope` to the IDaaS PAM built-in scope:
+Prepare the following resources and access grants:
 
-   ```json
-   {
-       "scope": "urn:cloud:idaas:pam|cloud_account_role:obtain_access_credential"
-   }
-   ```
+| Configuration | Purpose |
+| --- | --- |
+| IDaaS instance and application | Configure application authentication so Core can obtain an access token |
+| Cloud account and role | Configure the Tencent Cloud account, role and access grants in IDaaS PAM |
+| `role_arn` | Use the cloud-account role's external identifier configured in IDaaS; the adapter parameter is named `role_arn` |
+| PAM scope | Authorize the application to request `urn:cloud:idaas:pam\|cloud_account_role:obtain_access_credential` |
+| Network and Tencent Cloud permissions | Reach the token endpoint, PAM Developer API and target Tencent Cloud API; grant the role permission to call the target API |
 
-3. Complete the IDaaS Core SDK initialization:
+See the [Core integration guide](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for identity authentication. The adapter directly depends on `cloud-idaas-core>=0.0.8b0`; no separate PAM Client SDK installation is required.
 
-   ```python
-   from cloud_idaas.core import IDaaSCredentialProviderFactory
+### Configure the IDaaS identity
 
-   IDaaSCredentialProviderFactory.init()
-   ```
-
-## Quick Start
-
-The simplest way to use this SDK is through the `IDaaSPamAklessCredentialFactory` factory class:
-
-```python
-from cloud_idaas.core import IDaaSCredentialProviderFactory
-from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
-
-# 1. Initialize IDaaS Core SDK
-IDaaSCredentialProviderFactory.init()
-
-# 2. Create Tencent Cloud credentials provider
-credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
-    role_arn="your-role-arn",
-    duration_seconds=1800,
-)
-
-# 3. Get credentials
-credential = credentials_provider.get_credentials()
-```
-
-## Usage Examples
-
-### Tencent Cloud CVM
-
-Install the CVM service SDK for this example.
+1. Copy [samples/cloud_idaas.json](samples/cloud_idaas.json) to a local configuration file. Replace the instance ID, application ID, authentication settings and endpoints. Set `tokenEndpoint` and `developerApiEndpoint` for your environment: the former obtains IDaaS tokens; the latter calls PAM. Set `developerApiEndpoint` to the HTTPS service address, optionally including a port, without an API path, query or embedded credentials.
+2. Set `scope` to `urn:cloud:idaas:pam|cloud_account_role:obtain_access_credential`.
+3. The template uses `CLIENT_SECRET_POST` and reads the application secret from `IDAAS_CLIENT_SECRET`. Configure this variable in the process environment before running. For other authentication methods, follow the Core guide.
+4. Set the configuration file path:
 
 ```bash
-pip install "tencentcloud-sdk-python-cvm>=3.0.1450"
+export CLOUD_IDAAS_CONFIG_PATH="/absolute/path/to/cloud_idaas.json"
 ```
 
+The following examples call `IDaaSCredentialProviderFactory.init()` to load this file and initialize Core. Alternatively, pass `init(config_path="/absolute/path/to/cloud_idaas.json")`. Use endpoints and credentials from the same environment. Keep secrets and tokens out of source code and version control.
+
+### First call
+
+Replace `your-role-arn` with the role's external identifier configured in IDaaS:
+
 ```python
-from tencentcloud.cvm.v20170312 import cvm_client
+from tencentcloud.sts.v20180813 import models, sts_client
 from cloud_idaas.core import IDaaSCredentialProviderFactory
 from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
 
-# Initialize
 IDaaSCredentialProviderFactory.init()
 
-# Create Tencent Cloud credentials provider
-credentials_provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
+with IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
     role_arn="your-role-arn",
-    duration_seconds=1800,
-)
-
-# Get credentials and use with Tencent Cloud SDK
-credential = credentials_provider.get_sdk_credential()
-client = cvm_client.CvmClient(credential, "ap-guangzhou")
+) as provider:
+    client = sts_client.StsClient(provider.get_sdk_credential(), "ap-guangzhou")
+    response = client.GetCallerIdentity(models.GetCallerIdentityRequest())
+    print(response.to_json_string())
 ```
 
-### COS (cos-python-sdk-v5)
+The [STS identity query script](samples/get_caller_identity.py) provides the same call flow. Complete the configuration above, replace `your-role-arn` in the script with the actual role identifier, then run from the repository root:
 
-COS credential rotation supports `cos-python-sdk-v5>=1.9.21,<1.10`. Calling `get_cos_config()` filters `DEBUG` records from `qcloud_cos.cos_auth` in the current process.
+```bash
+python samples/get_caller_identity.py
+```
+
+### Check the result
+
+After a successful call, check that identity fields such as `AccountId` and `Arn` match the expected account and role. Success confirms that the credentials work for this call; it does not establish permission to call other service APIs.
+
+## Examples
+
+### Query CLS topics
+
+To call another Tencent Cloud product, install its service SDK and pass `provider.get_sdk_credential()` to its client. The [CLS topic query sample](samples/list_cls_topics.py) requires this additional package:
+
+```bash
+pip install "tencentcloud-sdk-python-cls>=3.0.1450"
+```
+
+Complete the identity configuration in the quick start, replace the role identifier in the sample script, then run from the repository root:
+
+```bash
+python samples/list_cls_topics.py
+```
+
+### List COS buckets
+
+After configuring IDaaS and installing `[cos]`, create the COS configuration through the COS factory method:
 
 ```python
 from qcloud_cos import CosS3Client
 from cloud_idaas.core import IDaaSCredentialProviderFactory
 from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
 
-# Initialize
 IDaaSCredentialProviderFactory.init()
 
-# Create COS credentials provider
-cos_provider = IDaaSPamAklessCredentialFactory.get_cos_credential_provider(
+provider = IDaaSPamAklessCredentialFactory.get_cos_credential_provider(
     role_arn="your-role-arn",
-    duration_seconds=1800,
 )
-
-# Use with COS SDK
-cos_config = cos_provider.get_cos_config(region="ap-guangzhou")
-cos_client = CosS3Client(cos_config)
+try:
+    client = CosS3Client(provider.get_cos_config(region="ap-guangzhou"))
+    response = client.list_buckets()
+    print(response)
+finally:
+    provider.close()
 ```
 
-## API Reference
+See the [COS bucket listing sample](samples/list_cos_buckets.py) for output handling. `get_cos_config(region, **kwargs)` accepts additional `CosConfig` options. Calling this method filters `DEBUG` records from `qcloud_cos.cos_auth` in the current process.
 
-### IDaaSPamAklessCredentialFactory
+## Usage and compatibility
 
-Factory class providing static methods to create credential providers.
+### Long-running clients and credential refresh
 
-| Method | Return Type | Description |
-|--------|-------------|-------------|
-| `get_tencent_cloud_credentials_provider(role_arn)` | `IDaaSPamTencentCloudCredentialsProvider` | Create a Tencent Cloud credentials provider |
-| `get_cos_credential_provider(role_arn)` | `IDaaSPamTencentCloudCOSCredentialsProvider` | Create a COS SDK credentials provider |
+| Method | Use |
+| --- | --- |
+| `provider.get_sdk_credential()` | General Tencent Cloud SDK clients; resolves current credentials for each request so the client can be reused |
+| `provider.get_cos_config(region)` | COS clients; resolves credentials during signing so the client can be reused |
+| `provider.get_credentials()` | Current STS snapshot; an earlier object does not update when the provider refreshes, so avoid fixing it to a long-running client |
 
-### Environment Variables
+Reuse the provider and keep it open while clients are active. Call `close()` at application shutdown; for short tasks, use `with` or `try/finally` as shown above. Closing stops credential delivery. PAM requests already started may finish, after which owned HTTP clients are released. Repeated closure is safe. Injected HTTP clients and credential sources remain caller-owned.
 
-| Variable | Description |
-|----------|-------------|
-| `CLOUD_IDAAS_CONFIG_PATH` | IDaaS configuration file path |
-| `TENCENT_CLOUD_ROLE_ARN` | Fallback for the cloud-account role ARN |
-| `TENCENT_CLOUD_OIDC_TOKEN_FILE` | Path to an OIDC token file (used when no `oidc_token_provider` is given) |
+Refresh is triggered by access: credentials are prefetched or refreshed synchronously as they approach expiry. No PAM requests are made while idle, and expired credentials are not delivered.
 
-## Support & Feedback
+Common optional parameters for both factory methods:
 
-- **Email**: cloudidaas@list.alibaba-inc.com
-- **Issues**: For questions or suggestions, please submit an [Issue](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter/issues)
+| Parameter | Default and purpose |
+| --- | --- |
+| `duration_seconds` | Omit for the PAM default; request 900–43200 seconds if needed. The response determines the actual lifetime |
+| `async_credential_update_enabled` | `True`: background prefetch; `False`: access-triggered prefetch runs on the calling thread |
 
-## Maintainers
+PAM STS refresh policies are independent of Core identity configuration. See the [factory API documentation](cloud_idaas/adapter/tencentcloud/pam/credential_factory.py) for the complete optional parameters.
 
-See [Releasing](RELEASING.md) for the GitHub and PyPI release steps.
+## Advanced configuration and troubleshooting
 
-## License
+### Use an existing token or a custom credential source
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+If you already have an IDaaS access token authorized for the PAM scope above, supply the endpoint, instance ID and credential source explicitly to skip Core factory initialization:
+
+```python
+from cloud_idaas.core import FileOidcTokenProvider
+from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
+
+source = FileOidcTokenProvider("/path/to/idaas-access-token")
+with IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
+    role_arn="your-role-arn",
+    developer_api_endpoint="https://pam.example.com",
+    idaas_instance_id="your-idaas-instance-id",
+    oidc_token_provider=source,
+) as provider:
+    credential = provider.get_credentials()
+```
+
+The file must contain only the token. Update it before expiry. The parameter name `oidc_token_provider` identifies the source interface; supply the IDaaS access token required by PAM here. A custom source must implement `get_oidc_token()`.
+
+If any of `developer_api_endpoint`, `idaas_instance_id` or `oidc_token_provider` is omitted, the factory obtains defaults from initialized Core. Both factory methods accept these three parameters.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `CLOUD_IDAAS_CONFIG_PATH` | Core configuration file path |
+| `TENCENT_CLOUD_ROLE_ARN` | Role identifier when `role_arn` is omitted |
+| `TENCENT_CLOUD_OIDC_TOKEN_FILE` | Read only when constructing `IDaaSPamTencentCloudCredentialsProvider` directly without a source; with factories, pass the file source explicitly as above |
+
+### Timeouts, proxies and HTTP clients
+
+By default, factories copy Core's HTTP configuration and resolved proxy settings. If all identity parameters are explicit and Core is not initialized, HTTP defaults apply. Supply `http_configuration` to configure PAM independently. This example assumes Core is already initialized:
+
+```python
+from cloud_idaas.core.config.http_configuration import HttpConfiguration
+from cloud_idaas.adapter.tencentcloud.pam import IDaaSPamAklessCredentialFactory
+
+http = HttpConfiguration()
+http.connect_timeout = 5000
+http.read_timeout = 10000
+http.use_https_proxy = False
+
+with IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
+    role_arn="your-role-arn", http_configuration=http,
+) as provider:
+    credential = provider.get_credentials()
+```
+
+- `connect_timeout` and `read_timeout` use milliseconds, from 2000 to 60000. Without an HTTP configuration they default to 5000 and 10000, respectively. Factory keyword arguments with these names override configuration values.
+- Set `http.use_https_proxy=True` and `http.https_proxy="http://proxy.example.com:3128"` to use a proxy; `False` selects a direct connection. When inheriting Core settings, its proxy is configured through `useHttpsProxy` / `httpsProxy` in the configuration or `IDAAS_USE_HTTPS_PROXY` / `HTTPS_PROXY` in the environment.
+- Later changes to the original configuration or environment do not affect an existing provider. Changes to provider timeout properties apply on the next refresh.
+- The HTTP client is created on demand, reuses connection pools and disables retries by default. `http_configuration.user_agent` replaces the complete default header.
+- An injected `http_client` must implement `send(HttpRequest)` and manage its own timeouts, TLS and proxy. Do not combine it with explicit timeout arguments or changes to provider timeout properties.
+
+These settings apply only to PAM requests. Configure IDaaS token requests in Core or the credential source, and Tencent Cloud service requests on the Tencent Cloud client.
+
+### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `IDaaSCredentialProviderFactoryNotInit` | Initialize Core first, or explicitly supply the endpoint, instance ID and credential source |
+| Token retrieval fails or PAM returns `invalid_access_token` | Check the environment, token endpoint, authentication method, expiry and PAM scope grants; ensure file tokens are updated |
+| PAM refuses role credentials | Check `role_arn`, the cloud-account role configuration and IDaaS access grants |
+| Tencent Cloud service API denies access | Check the role's Tencent Cloud permissions, API region and service configuration |
+| `ExpiredCredential` / `InvalidExpiration` | The former means credentials expired; if refresh failed, inspect its cause in the exception chain. The latter means the PAM response contains an invalid deadline format |
+| `ConflictingHttpConfiguration` | Configure timeouts on the injected HTTP client |
+| `CredentialProviderClosed` | Close the provider after its clients stop using it |
+
+There is no cached fallback when the first retrieval fails. After cache expiry, refresh failure raises `ExpiredCredential` regardless of the configured refresh policy.
+
+PAM errors retain available `error_code`, `request_id` and `status_code`. Sensitive message values become `<redacted>`; other error descriptions, request IDs and error codes are preserved. Inspect `cause` / `__cause__` for sanitized underlying causes. Identify whether the failure comes from Core token retrieval, PAM or the Tencent Cloud service API before changing configuration.
+
+## More documentation
+
+- [Core integration guide](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md): identity authentication and Core configuration.
+- [Configuration template](samples/cloud_idaas.json): the identity configuration used by the quick start.
+- [STS identity query](samples/get_caller_identity.py), [CLS topic query](samples/list_cls_topics.py) and [COS bucket listing](samples/list_cos_buckets.py): complete runnable examples.
+- [Changelog](CHANGELOG.md): version changes and upgrade requirements.
+- [Contributing](CONTRIBUTING.md): development setup, tests and contribution guidance.
+- [Release maintenance](RELEASING.md): publishing steps for maintainers.
+
+## Feedback and license
+
+- Report issues through [GitHub Issues](https://github.com/cloud-idaas/idaas-python-akless-tencent-adapter/issues) or cloudidaas@list.alibaba-inc.com.
+- Include the adapter, Core, Tencent Cloud SDK and Python versions, minimal reproduction steps, and available error codes, request IDs and status codes. Do not submit keys, tokens or complete credential responses.
+- License: [Apache License 2.0](LICENSE).

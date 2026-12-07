@@ -11,24 +11,24 @@ from cloud_idaas.adapter.tencentcloud.pam.credential_factory import (
 from cloud_idaas.adapter.tencentcloud.pam.credentials_provider import (
     IDaaSPamTencentCloudCredentialsProvider,
 )
+from cloud_idaas.core.config.idaas_client_config import IDaaSClientConfig
 
 FACTORY_MODULE = "cloud_idaas.adapter.tencentcloud.pam.credential_factory"
 
 
 def _patch_factory_dependencies():
     """Patch IDaaSCredentialProviderFactory static methods used by the factory."""
+    configuration = IDaaSClientConfig()
+    configuration.developer_api_endpoint = "https://pam.example.com"
+    configuration.idaas_instance_id = "test-instance-id"
     return [
         patch(
             f"{FACTORY_MODULE}.IDaaSCredentialProviderFactory.get_idaas_credential_provider",
             return_value=MagicMock(),
         ),
         patch(
-            f"{FACTORY_MODULE}.IDaaSCredentialProviderFactory.get_developer_api_endpoint",
-            return_value="https://pam.example.com",
-        ),
-        patch(
-            f"{FACTORY_MODULE}.IDaaSCredentialProviderFactory.get_idaas_instance_id",
-            return_value="test-instance-id",
+            f"{FACTORY_MODULE}.IDaaSCredentialProviderFactory.get_client_config",
+            return_value=configuration,
         ),
     ]
 
@@ -39,7 +39,9 @@ def test_factory_can_select_foreground_prefetch():
         patcher.start()
     try:
         provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
-            "role", duration_seconds=3600, async_credential_update_enabled=False,
+            "role",
+            duration_seconds=3600,
+            async_credential_update_enabled=False,
         )
         assert not provider.is_async_credential_update_enabled()
     finally:
@@ -55,9 +57,7 @@ class TestCredentialFactory:
         for patcher in patches:
             patcher.start()
         try:
-            provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
-                role_arn="test-role-arn"
-            )
+            provider = IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(role_arn="test-role-arn")
             assert isinstance(provider, IDaaSPamTencentCloudCredentialsProvider)
         finally:
             for patcher in patches:
@@ -68,9 +68,7 @@ class TestCredentialFactory:
         for patcher in patches:
             patcher.start()
         try:
-            provider = IDaaSPamAklessCredentialFactory.get_cos_credential_provider(
-                role_arn="test-role-arn"
-            )
+            provider = IDaaSPamAklessCredentialFactory.get_cos_credential_provider(role_arn="test-role-arn")
             assert isinstance(provider, IDaaSPamTencentCloudCOSCredentialsProvider)
         finally:
             for patcher in patches:

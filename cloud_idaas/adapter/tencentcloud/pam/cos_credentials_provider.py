@@ -102,8 +102,8 @@ class IDaaSPamTencentCloudCOSCredentialsProvider:
     """Credentials provider adapter for the Tencent Cloud COS Python SDK.
 
     Wraps :class:`IDaaSPamTencentCloudCredentialsProvider` and produces a
-    ``CosConfig`` whose credentials **refresh automatically** before
-    expiration — no need to recreate the ``CosS3Client``.
+    ``CosConfig`` that resolves credentials when signing requests. The underlying
+    cache refreshes on access; reuse the same ``CosS3Client`` while the provider is open.
 
     Args:
         credentials_provider: The underlying provider that talks to the PAM API.
@@ -135,3 +135,11 @@ class IDaaSPamTencentCloudCOSCredentialsProvider:
     def close(self) -> None:
         """Close the underlying credentials provider and release resources."""
         self._credentials_provider.close()
+
+    def __enter__(self):
+        """Use this wrapper as a context manager for its underlying provider."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False

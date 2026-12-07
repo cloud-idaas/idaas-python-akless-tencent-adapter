@@ -1,0 +1,10 @@
+include README.md
+include README_zh.md
+include PYPI.md
+include LICENSE
+include CHANGELOG.md
+recursive-exclude openspec *
+recursive-exclude tests *
+recursive-exclude samples *
+recursive-exclude .github *
+global-exclude __pycache__ *.py[co] .DS_Store
