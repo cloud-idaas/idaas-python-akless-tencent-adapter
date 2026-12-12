@@ -85,7 +85,7 @@ Prepare the following resources and access grants:
 | PAM scope | Authorize the application to request `urn:cloud:idaas:pam\|cloud_account_role:obtain_access_credential` |
 | Network and Tencent Cloud permissions | Reach the token endpoint, PAM Developer API and target Tencent Cloud API; grant the role permission to call the target API |
 
-See the [Core integration guide](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for identity authentication. The adapter directly depends on `cloud-idaas-core>=0.0.8b0`; no separate PAM Client SDK installation is required.
+See the [Core integration guide](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for identity authentication. The adapter directly depends on `cloud-idaas-core>=0.0.9b0`; no separate PAM Client SDK installation is required.
 
 ### Configure the IDaaS identity
 
@@ -192,7 +192,7 @@ Common optional parameters for both factory methods:
 
 With Core 0.0.9b0, a retryable refresh failure starts a cooldown. During cooldown, the provider skips refresh and returns an unexpired cached credential only if the refresh policy permits it. An explicit authentication or authorization refusal stops delivery of the cached credential.
 
-With Core 0.0.9b0, changing `role_arn` on `IDaaSPamTencentCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. With Core 0.0.8b0, create a new provider and configure your cloud SDK client to use it when changing identities. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
+With Core 0.0.9b0, changing `role_arn` on `IDaaSPamTencentCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
 
 To switch the IDaaS application or token source, pass the new `oidc_token_provider` when creating a provider and configure the client to use it. For COS, use `get_cos_credential_provider()` with the new role or token source and build the COS client with the new provider's configuration.
 

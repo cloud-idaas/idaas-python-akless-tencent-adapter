@@ -1,7 +1,7 @@
 0.0.5b0 (unreleased)
 - Changing the role on the base provider discards the prior STS cache and cooldown with Core 0.0.9b0.
 - With Core 0.0.9b0, preserve refresh cooldown and safe read-timeout diagnostics, and stop cached STS delivery when PAM denies the role.
-- Keep the minimum Core dependency at 0.0.8b0. Upgrade both packages to enable the complete refresh behavior.
+- Require Core 0.0.9b0 or later.
 
 0.0.4b0
 - Require Core `>=0.0.8b0` instead of `>=0.0.7b0`.
