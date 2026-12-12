@@ -190,6 +190,12 @@ Common optional parameters for both factory methods:
 | `duration_seconds` | Omit for the PAM default; request 900–43200 seconds if needed. The response determines the actual lifetime |
 | `async_credential_update_enabled` | `True`: background prefetch; `False`: access-triggered prefetch runs on the calling thread |
 
+With Core 0.0.9b0, a retryable refresh failure starts a cooldown. During cooldown, the provider skips refresh and returns an unexpired cached credential only if the refresh policy permits it. An explicit authentication or authorization refusal stops delivery of the cached credential.
+
+With Core 0.0.9b0, changing `role_arn` on `IDaaSPamTencentCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. With Core 0.0.8b0, create a new provider and configure your cloud SDK client to use it when changing identities. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
+
+To switch the IDaaS application or token source, pass the new `oidc_token_provider` when creating a provider and configure the client to use it. For COS, use `get_cos_credential_provider()` with the new role or token source and build the COS client with the new provider's configuration.
+
 PAM STS refresh policies are independent of Core identity configuration. See the [factory API documentation](cloud_idaas/adapter/tencentcloud/pam/credential_factory.py) for the complete optional parameters.
 
 ## Advanced configuration and troubleshooting

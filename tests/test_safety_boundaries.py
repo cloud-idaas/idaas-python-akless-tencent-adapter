@@ -154,7 +154,9 @@ def test_public_get_credentials_uses_real_refresh_and_hard_deadline(sample_sts_r
     assert provider.get_cached_result_supplier()._cached_value.expires_at == provider.expiration
 
 
-def test_public_get_rejects_hard_expiry_after_real_lock_timeout(mock_credential):
+def test_public_get_rejects_hard_expiry_after_follower_timeout(mock_credential):
+    from concurrent.futures import Future
+
     provider = _build_provider()
     cache = provider.get_cached_result_supplier()
     now = datetime.now(timezone.utc)
@@ -165,10 +167,13 @@ def test_public_get_rejects_hard_expiry_after_real_lock_timeout(mock_credential)
     # A newer mutable informational field cannot extend the old cache snapshot.
     provider._expiration = deadline + timedelta(days=1)
     now = deadline
-    with patch("cloud_idaas.core.cache.cached_result_supplier.BLOCKING_REFRESH_MAX_WAIT", timedelta(milliseconds=1)):
-        with cache._refresh_lock:
-            with pytest.raises(CredentialException) as failure:
-                provider.get_credentials()
+    flight = Future()
+    refresh = getattr(cache, "_refresh_coordinator", None) or cache
+    refresh._flight = flight
+    cache._shared_refresh_wait = timedelta(0)
+    with pytest.raises(CredentialException) as failure:
+        provider.get_credentials()
+    assert not flight.done()
     assert isinstance(failure.value.cause, ConcurrentOperationException)
     assert failure.value.cause.error_code == "RefreshTimeout"
     assert failure.value.__cause__ is failure.value.cause

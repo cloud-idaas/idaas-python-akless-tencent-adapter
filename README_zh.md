@@ -190,6 +190,12 @@ finally:
 | `duration_seconds` | 省略时使用 PAM 默认有效期；可请求 900–43200 秒，实际有效期以响应为准 |
 | `async_credential_update_enabled` | `True`：后台预取；`False`：访问触发的预取在调用线程执行 |
 
+搭配 Core 0.0.9b0 时，可重试的刷新失败会触发冷却期。冷却期内跳过刷新，仅在刷新策略允许时返回仍有效的缓存凭据。收到明确的认证或授权拒绝时，Provider 会停止交付旧凭据。
+
+搭配 Core 0.0.9b0 时，在 `IDaaSPamTencentCloudCredentialsProvider` 上修改 `role_arn` 会清除旧身份的 STS 缓存和冷却状态，后续访问按新身份获取凭据。搭配 Core 0.0.8b0 时，切换身份请创建新的 Provider，并让云 SDK 客户端使用新 Provider。已返回的 STS 快照由调用方持有，仍受原有效期和云服务权限约束。
+
+切换 IDaaS 应用或令牌来源时，请创建 Provider 并传入新的 `oidc_token_provider`，再让客户端使用它。COS 场景下，请将新角色或令牌来源传给 `get_cos_credential_provider()`，再用新 Provider 的配置创建 COS 客户端。
+
 PAM STS 刷新策略独立于 Core 身份配置。完整可选参数见[工厂 API 注释](cloud_idaas/adapter/tencentcloud/pam/credential_factory.py)。
 
 ## 高级配置与排错
