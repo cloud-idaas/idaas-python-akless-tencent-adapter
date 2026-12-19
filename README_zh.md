@@ -85,7 +85,7 @@ pip install "cloud-idaas-akless-tencent-adapter[cos]"
 | PAM scope | 应用需获准申请 `urn:cloud:idaas:pam\|cloud_account_role:obtain_access_credential` |
 | 网络与腾讯云权限 | 应用可访问 Token 端点、PAM Developer API 和目标腾讯云 API；角色具备所调用 API 的权限 |
 
-身份认证配置见 [Core 接入指南](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README_zh.md)。Adapter 直接依赖 `cloud-idaas-core>=0.0.9b0`，无需单独安装 PAM Client SDK。
+身份认证配置见 [Core 接入指南](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README_zh.md)。Adapter 直接依赖 `cloud-idaas-core>=0.0.10b0`，无需单独安装 PAM Client SDK。
 
 ### 配置 IDaaS 身份
 
@@ -190,9 +190,19 @@ finally:
 | `duration_seconds` | 省略时使用 PAM 默认有效期；可请求 900–43200 秒，实际有效期以响应为准 |
 | `async_credential_update_enabled` | `True`：后台预取；`False`：访问触发的预取在调用线程执行 |
 
-搭配 Core 0.0.9b0 时，可重试的刷新失败会触发冷却期。冷却期内跳过刷新，仅在刷新策略允许时返回仍有效的缓存凭据。收到明确的认证或授权拒绝时，Provider 会停止交付旧凭据。
+### 升级到 0.0.6b0
 
-搭配 Core 0.0.9b0 时，在 `IDaaSPamTencentCloudCredentialsProvider` 上修改 `role_arn` 会清除旧身份的 STS 缓存和冷却状态，后续访问按新身份获取凭据。已返回的 STS 快照由调用方持有，仍受原有效期和云服务权限约束。
+请搭配 `cloud-idaas-core>=0.0.10b0`。PAM 的 `error_code` 可能从兜底值 `HTTP_500` 变为 `InvalidParameter.OverLimit` 等合法服务端错误码。判断 HTTP 状态请使用 `status_code` 或查看异常链中的类型（4xx 为 `ClientException`，5xx 为 `ServerException`）。POP 返回 HTTP 200、`code=401` 且无角色凭据时，按 401 客户端错误处理。可记录 `request_id` 关联排查，包括来自 `X-IDaaS-Request-Id` 的值。
+
+从 `cloud_idaas.core` 导入 `classify_error`，传入捕获的异常即可查看 `kind`、`is_throttling` 和 `is_retryable`。500 `InvalidParameter.OverLimit` 表示限流，500 `UnauthorizedOperation` 属于权限拒绝，不可重试。
+
+- **首次获取或 STS 硬过期**。并发调用共享一次刷新，仅限流时最多重试 3 次。2 秒预算限制可安排的退避。延迟唤醒会消耗后续等待额度，已安排的重试仍可在 3500 毫秒软预算（含网络耗时）和调用期限内发起。已发出的请求沿用原超时，超出软预算后返回的有效结果仍可使用。请勿在 HTTP 层叠加重试。
+- **续期**。有效期内不做阻塞重试，普通失败（包括 401/403）保留有效凭据。预取失败后至 `stale` 前两种模式均可返回有效值。进入 `stale` 后，刷新失败或冷却期间只有默认的 `LENIENT` 可回退。需要此时报错可将 Provider 的 `stale_value_behavior` 设为 `StaleValueBehavior.STRICT`。
+- **冷却**。首次获取失败没有本地冷却。续期失败的冷却基准依次为 1、2、4、8、10 秒，之后保持 10 秒，另加最多 20% 抖动。硬过期时仅重置一次本地冷却，保留有效的 `Retry-After` 限制（最长 60 秒）。无限制时首个调用立即刷新，失败后从 1 秒起重新冷却。冷却中不发请求，两种模式均不交付过期凭据。
+
+### 身份切换
+
+搭配 Core 0.0.10b0 时，在 `IDaaSPamTencentCloudCredentialsProvider` 上修改 `role_arn` 会清除旧身份的 STS 缓存和冷却状态，后续访问按新身份获取凭据。已返回的 STS 快照由调用方持有，仍受原有效期和云服务权限约束。
 
 切换 IDaaS 应用或令牌来源时，请创建 Provider 并传入新的 `oidc_token_provider`，再让客户端使用它。COS 场景下，请将新角色或令牌来源传给 `get_cos_credential_provider()`，再用新 Provider 的配置创建 COS 客户端。
 
@@ -269,7 +279,7 @@ with IDaaSPamAklessCredentialFactory.get_tencent_cloud_credentials_provider(
 
 首次获取凭据失败时没有缓存可回退。缓存过期后刷新失败会报 `ExpiredCredential`，不受刷新失败策略影响。
 
-PAM 异常保留可用的 `error_code`、`request_id` 和 `status_code`。消息中的敏感值替换为 `<redacted>`，其余错误描述、请求 ID 和错误码保留；通过 `cause` / `__cause__` 查看脱敏后的底层原因。区分 Core Token、PAM 和腾讯云业务 API 的报错位置，再检查对应配置。
+PAM 异常保留可用的 `error_code`、`request_id` 和 `status_code`。使用通过校验的标识符关联排查，不要记录原始响应。通过 `cause` / `__cause__` 查看脱敏后的底层原因。区分 Core Token、PAM 和腾讯云业务 API 的报错位置，再检查对应配置。
 
 ## 更多文档
 

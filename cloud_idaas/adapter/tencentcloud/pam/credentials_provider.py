@@ -163,7 +163,10 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         )
         enable_backoff = getattr(self._cached_result_supplier, "_enable_failure_backoff", None)
         if enable_backoff is not None:
-            enable_backoff()
+            if hasattr(self._cached_result_supplier, "_cold_start_throttling_retry"):
+                enable_backoff(cold_start_throttling_retry=True)
+            else:
+                enable_backoff()
 
         if duration_seconds is not None and (
             not isinstance(duration_seconds, int) or not 900 <= duration_seconds <= 43200
@@ -410,8 +413,8 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             configuration = HttpConfiguration.copy(self._http_configuration)
         user_agent = UserAgentConfig.get_user_agent_message(
             configuration,
-            components=(
-                UserAgentConfig.component("idaas-python-akless-tencent-adapter", "cloud-idaas-akless-tencent-adapter"),
+            primary_component=UserAgentConfig.component(
+                "idaas-python-akless-tencent-adapter", "cloud-idaas-akless-tencent-adapter"
             ),
         )
         endpoint = https_endpoint(self.developer_api_endpoint)
@@ -419,11 +422,6 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         role_arn, source = self.role_arn, self._oidc_token_provider
         snapshot(lambda: None)
         state = vars(self)
-
-        def publish_diagnostic(name: str, value: object) -> object:
-            previous = state.get(name)
-            state[name] = value
-            return previous
 
         def read_token() -> str:
             token = source.get_oidc_token()
@@ -436,7 +434,7 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         token = read_credential_source(read_token)
         with self._lifecycle_lock:
             self._ensure_open()
-            snapshot(lambda: publish_diagnostic("_oidc_token", token))
+            snapshot(lambda: None)
 
         queries = {CLOUD_ACCOUNT_ROLE_EXTERNAL_ID: role_arn}
         if self._duration_seconds is not None:
@@ -502,5 +500,11 @@ class IDaaSPamTencentCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         refresh_result = RefreshResult.from_expiration(credential, now, expiration_dt)
         with self._lifecycle_lock:
             self._ensure_open()
-            snapshot(lambda: publish_diagnostic("_expiration", expiration_dt))
+            def publish() -> None:
+                state.update(_oidc_token=token, _expiration=expiration_dt)
+
+            if hasattr(refresh_result, "_on_commit"):
+                refresh_result._on_commit = publish
+            else:
+                snapshot(publish)
             return refresh_result

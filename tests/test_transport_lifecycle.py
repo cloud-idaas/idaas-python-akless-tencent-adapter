@@ -108,7 +108,8 @@ def test_configuration_is_copied_and_explicit_timeout_wins(monkeypatch, transpor
         assert create.call_args.kwargs["read_timeout"] == 4000
         assert create.call_args.kwargs["unsafe_ignore_ssl_cert"] is True
         user_agent = transport.send.call_args.args[0].headers["User-Agent"][0]
-        assert "idaas-python-akless-tencent-adapter/" in user_agent
+        assert user_agent.startswith("idaas-python-akless-tencent-adapter/")
+        assert " idaas-python-core-sdk/" in user_agent
         assert "app/tencent-app" in user_agent
         assert "changed-app" not in user_agent
 
@@ -153,7 +154,9 @@ def test_injected_transport_and_source_remain_caller_owned(transport):
         provider.get_credentials()
     transport.close.assert_not_called()
     source.close.assert_not_called()
-    assert "idaas-python-akless-tencent-adapter/" in transport.send.call_args.args[0].headers["User-Agent"][0]
+    user_agent = transport.send.call_args.args[0].headers["User-Agent"][0]
+    assert user_agent.startswith("idaas-python-akless-tencent-adapter/")
+    assert " idaas-python-core-sdk/" in user_agent
 
 
 @pytest.mark.parametrize("field", ["connect_timeout", "read_timeout"])
@@ -1145,8 +1148,10 @@ def test_public_refresh_diagnostics_redact_credential_aliases(transport, field, 
     current = caught.value
     messages = []
     while current is not None:
-        messages.append(str(current))
+        messages.append(current.error_message or "")
+        assert "synthetic-alias-secret" not in messages[-1]
         assert "synthetic-alias-secret" not in str(current)
+        assert field + "=" not in str(current)
         assert "synthetic-alias-secret" not in str(current.message)
         assert "synthetic-alias-secret" not in repr(current.args)
         current = current.__cause__
@@ -1213,16 +1218,16 @@ def test_concurrent_failure_redacts_only_sensitive_values(transport, field, orig
 @pytest.mark.parametrize(
     "origin,expected_id",
     [
-        ("body_priority", "tmpSecretKey=diagnostic-marker"),
+        ("body_priority", "reqpre_header-123"),
         ("body_normal", "reqpre_safe-body-123"),
-        ("header", "tmpSecretKey=diagnostic-marker"),
-        ("transport", "tmpSecretKey=diagnostic-marker"),
-        ("nested", "tmpSecretKey=diagnostic-marker"),
-        ("source", "tmpSecretKey=diagnostic-marker"),
+        ("header", None),
+        ("transport", None),
+        ("nested", None),
+        ("source", None),
     ],
 )
 @pytest.mark.parametrize("expired", [False, True])
-def test_request_ids_are_not_filtered_by_message_alias_rules(transport, origin, expected_id, expired):
+def test_unbounded_request_ids_are_dropped(transport, origin, expected_id, expired):
     message = "PAM service temporarily unavailable; retry later."
     diagnostic_id = "tmpSecretKey=diagnostic-marker"
     with make_provider(http_client=transport) as provider:
