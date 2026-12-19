@@ -23,7 +23,7 @@ jobs:
       - name: Install dependencies on Python 3.9
         if: matrix.python-version == '3.9'
         run: >-
-          python -m pip install ".[dev]" "cloud-idaas-core==0.0.9b0"
+          python -m pip install ".[dev]" "cloud-idaas-core==0.0.10b0"
           "tencentcloud-sdk-python-common==3.0.1450" "cos-python-sdk-v5==1.9.21"
       - name: Install dependencies on Python 3.11
         if: matrix.python-version == '3.11'

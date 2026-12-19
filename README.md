@@ -85,7 +85,7 @@ Prepare the following resources and access grants:
 | PAM scope | Authorize the application to request `urn:cloud:idaas:pam\|cloud_account_role:obtain_access_credential` |
 | Network and Tencent Cloud permissions | Reach the token endpoint, PAM Developer API and target Tencent Cloud API; grant the role permission to call the target API |
 
-See the [Core integration guide](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for identity authentication. The adapter directly depends on `cloud-idaas-core>=0.0.9b0`; no separate PAM Client SDK installation is required.
+See the [Core integration guide](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for identity authentication. The adapter directly depends on `cloud-idaas-core>=0.0.10b0`; no separate PAM Client SDK installation is required.
 
 ### Configure the IDaaS identity
 
@@ -190,9 +190,19 @@ Common optional parameters for both factory methods:
 | `duration_seconds` | Omit for the PAM default; request 900–43200 seconds if needed. The response determines the actual lifetime |
 | `async_credential_update_enabled` | `True`: background prefetch; `False`: access-triggered prefetch runs on the calling thread |
 
-With Core 0.0.9b0, a retryable refresh failure starts a cooldown. During cooldown, the provider skips refresh and returns an unexpired cached credential only if the refresh policy permits it. An explicit authentication or authorization refusal stops delivery of the cached credential.
+### Upgrading to 0.0.6b0
 
-With Core 0.0.9b0, changing `role_arn` on `IDaaSPamTencentCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
+Use `cloud-idaas-core>=0.0.10b0`. A validated PAM `error_code` such as `InvalidParameter.OverLimit` can replace the fallback `HTTP_500`. For HTTP checks use `status_code` or inspect the cause (`ClientException` for 4xx, `ServerException` for 5xx). A POP 200 with `code=401` and no role credential maps to a 401 client error. Log the available `request_id`, including values from `X-IDaaS-Request-Id`.
+
+Import `classify_error` from `cloud_idaas.core` and pass the caught exception to inspect `kind`, `is_throttling` and `is_retryable`. A 500 `InvalidParameter.OverLimit` is throttling. A 500 `UnauthorizedOperation` is an authorization denial and cannot be retried.
+
+- **First fetch or expired STS credential.** Concurrent callers share a refresh. Only throttling triggers up to three retries. The 2-second budget limits scheduled backoffs. A late wake-up counts against future waits. The scheduled retry still runs if the 3500 ms budget (including network time) and caller deadline allow it. An in-flight request keeps its original timeout and can still succeed later. Avoid adding HTTP retries.
+- **Renewal.** There are no blocking retries while the credential is valid. Ordinary failures, including HTTP 401/403, preserve it. After failed prefetch, both modes can use it until the stale threshold. From that threshold, only `LENIENT` (default) can fall back on failure or during cooldown. Set the provider's `stale_value_behavior` to `StaleValueBehavior.STRICT` to receive the error.
+- **Cooldown.** A failed first fetch has no local cooldown. Failed renewals use 1, 2, 4, 8 and then 10 seconds plus up to 20% jitter. Expiry resets the local delay once, preserving eligible `Retry-After` limits of up to 60 seconds. The first unrestricted call refreshes immediately. If it fails, cooldown restarts at 1 second. No requests run during cooldown and neither mode returns expired credentials.
+
+### Changing identity
+
+With Core 0.0.10b0, changing `role_arn` on `IDaaSPamTencentCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
 
 To switch the IDaaS application or token source, pass the new `oidc_token_provider` when creating a provider and configure the client to use it. For COS, use `get_cos_credential_provider()` with the new role or token source and build the COS client with the new provider's configuration.
 
@@ -269,7 +279,7 @@ These settings apply only to PAM requests. Configure IDaaS token requests in Cor
 
 There is no cached fallback when the first retrieval fails. After cache expiry, refresh failure raises `ExpiredCredential` regardless of the configured refresh policy.
 
-PAM errors retain available `error_code`, `request_id` and `status_code`. Sensitive message values become `<redacted>`; other error descriptions, request IDs and error codes are preserved. Inspect `cause` / `__cause__` for sanitized underlying causes. Identify whether the failure comes from Core token retrieval, PAM or the Tencent Cloud service API before changing configuration.
+PAM errors retain available `error_code`, `request_id` and `status_code`. Use validated diagnostic identifiers to correlate failures and avoid logging raw responses. Inspect `cause` / `__cause__` for sanitized underlying causes. Identify whether the failure comes from Core token retrieval, PAM or the Tencent Cloud service API before changing configuration.
 
 ## More documentation
 
